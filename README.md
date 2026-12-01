@@ -5,7 +5,7 @@ inspect evidence from `.vi`, `.ctl`, `.lvproj`, `.lvlib`, `.lvclass`, and select
 text files. It works offline after installation and indexing; LabVIEW and NI's
 gRPC service are not required. The server does not modify LabVIEW source files.
 
-## Install on Linux or Windows
+## Install
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git,
 then open a terminal in this repository. `uv` can download and manage a
@@ -17,23 +17,45 @@ the pinned [`pylabview`](https://github.com/mefistotelis/pylabview) revision.
 uv sync --python 3.12
 ```
 
-On Linux, build the index and convert diagrams with:
+This installs the MCP server and its Python dependencies. It does not scan a
+LabVIEW project.
+
+## Test the MCP server
 
 ```sh
-uv run labview-qa --index-dir .labview-index prepare ../labviewai/labview-sources
-uv run labview-qa --index-dir .labview-index overview
-uv run labview-qa --index-dir .labview-index mcp-config
+uv run labview-qa test-mcp
 ```
 
-On Windows PowerShell, use your source directory in the same commands, for
-example:
+This starts the server over stdio, completes an MCP handshake, and lists its
+tools. A `"status": "ok"` response confirms the MCP server works. This check
+does not require a LabVIEW project or an index. An index is only needed when
+you call tools that inspect project data.
+
+If you prefer an installed Python 3.10 or newer instead of uv, create a virtual
+environment and install this package with `python -m pip install -e .`. Run the
+installed `labview-qa` command with the same arguments.
+
+## Index a LabVIEW project
+
+The MCP server reads a local index. Create one for the project you want to
+inspect before connecting an MCP client. If a current `.labview-index` already
+exists for your project on this machine, skip this step.
+
+Linux example:
+
+```sh
+uv run labview-qa --index-dir .labview-index prepare /path/to/LabVIEW/project
+```
+
+Windows PowerShell example:
 
 ```powershell
-uv sync --python 3.12
-uv run labview-qa --index-dir .labview-index prepare C:\LabVIEW\MyProject
-uv run labview-qa --index-dir .labview-index overview
-uv run labview-qa --index-dir .labview-index mcp-config
+uv run labview-qa --index-dir .labview-index prepare 'C:\LabVIEW\MyProject'
 ```
+
+Replace the example source path with your project directory. To index the
+example sources in the adjacent `labviewai` checkout on Linux, use
+`../labviewai/labview-sources`.
 
 `prepare` downloads a sparse checkout of the pinned
 [`Zuehlke/labview-mcp`](https://github.com/Zuehlke/labview-mcp) Python reader
@@ -42,16 +64,13 @@ It can take several minutes for a large project. The index and extracted files
 are stored under `.labview-index` and stay on this machine. Re-run `prepare`
 after changing source files. The index directory must be outside the source tree.
 For a quick trial, add `--limit 10` after the source path; this builds a partial
-index and replaces any previous index in that directory.
-
-If you prefer an installed Python 3.10 or newer instead of uv, create a virtual
-environment and install this package with `python -m pip install -e .`. Run the
-installed `labview-qa` command with the same arguments. Git is still needed for
-`prepare`; an already downloaded reader can be used via `--reader-dir`.
+index and replaces any previous index in that directory. Git is needed for the
+first `prepare`; an already downloaded reader can be used via `--reader-dir`.
 
 ## Connect an MCP client
 
-Copy the JSON object printed by `mcp-config` into your client's stdio MCP server
+Run `uv run labview-qa --index-dir .labview-index mcp-config` and copy its JSON
+object into your client's stdio MCP server
 configuration. The command is the absolute Python executable inside `.venv` and
 the `LABVIEW_QA_INDEX` environment variable is an absolute index directory.
 For clients that expect a `mcpServers` map, put the object under a name:
@@ -118,5 +137,5 @@ diagrams without rerunning conversion.
   cannot compile, run, or validate a VI in LabVIEW.
 - The pinned reader is an external Git checkout. `prepare` needs Git and network
   access the first time; the Python packages also need downloading on first
-  install. Keep `.reader`, `.venv`, and `.labview-index` together with this
-  project when moving it, or rebuild the environment and index on the new host.
+  install. After moving this repository to another machine, reinstall the
+  environment and build an index for the source path on that machine.

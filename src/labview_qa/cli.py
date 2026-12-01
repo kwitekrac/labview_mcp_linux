@@ -1,12 +1,38 @@
 """Command line interface for indexing and checking retrieval."""
 
 import argparse
+import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
 from .aixml import convert_index, diagram, setup_reader, validate_index
 from .core import build_index, inspect, load_index, overview, search
+
+
+async def _test_mcp(index_dir: Path) -> dict:
+    """Verify stdio startup and MCP tool discovery without loading an index."""
+    environment = dict(os.environ, LABVIEW_QA_INDEX=str(index_dir.resolve()))
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "labview_qa.server"],
+        env=environment,
+    )
+    async with stdio_client(parameters) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            response = await session.list_tools()
+    names = sorted(tool.name for tool in response.tools)
+    expected = {"project_overview", "search_project", "inspect_source", "find_evidence",
+                "inspect_diagram", "read_diagram_lines"}
+    missing = expected - set(names)
+    if missing:
+        raise RuntimeError(f"MCP server is missing tools: {', '.join(sorted(missing))}")
+    return {"status": "ok", "tools": names}
 
 
 def main() -> None:
@@ -27,6 +53,7 @@ def main() -> None:
     convert_command.add_argument("--limit", type=int, help="Convert only the first N VIs")
     commands.add_parser("validate-aixml", help="Check saved diagrams against extracted source IDs")
     commands.add_parser("overview", help="Show index coverage")
+    commands.add_parser("test-mcp", help="Test the MCP handshake without a LabVIEW index")
     commands.add_parser("mcp-config", help="Print a JSON stdio server entry for an MCP client")
     search_command = commands.add_parser("search", help="Find relevant source files")
     search_command.add_argument("query")
@@ -36,7 +63,9 @@ def main() -> None:
     diagram_command = commands.add_parser("diagram", help="Show converted diagram summary")
     diagram_command.add_argument("path")
     args = parser.parse_args()
-    if args.command == "mcp-config":
+    if args.command == "test-mcp":
+        result = asyncio.run(_test_mcp(args.index_dir))
+    elif args.command == "mcp-config":
         result = {"command": sys.executable, "args": ["-m", "labview_qa.server"],
                   "env": {"LABVIEW_QA_INDEX": str(args.index_dir.resolve())}}
     elif args.command == "setup-reader":
