@@ -27,8 +27,8 @@ async def _test_mcp(index_dir: Path) -> dict:
             await session.initialize()
             response = await session.list_tools()
     names = sorted(tool.name for tool in response.tools)
-    expected = {"project_overview", "search_project", "inspect_source", "find_evidence",
-                "inspect_diagram", "read_diagram_lines"}
+    expected = {"server_status", "open_project", "project_status", "project_overview", "search_project",
+                "inspect_source", "find_evidence", "inspect_diagram", "read_diagram_lines"}
     missing = expected - set(names)
     if missing:
         raise RuntimeError(f"MCP server is missing tools: {', '.join(sorted(missing))}")

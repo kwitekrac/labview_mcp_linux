@@ -1,14 +1,16 @@
 # LabVIEW source inspection MCP server
 
-This read-only MCP server lets an AI assistant search a LabVIEW source tree and
+This MCP server lets an AI assistant search a LabVIEW source tree and
 inspect evidence from `.vi`, `.ctl`, `.lvproj`, `.lvlib`, `.lvclass`, and selected
 text files. It works offline after installation and indexing; LabVIEW and NI's
 gRPC service are not required. The server does not modify LabVIEW source files.
 
-## Install
+## 1. Install
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git,
-then open a terminal in this repository. `uv` can download and manage a
+Get this repository by cloning it or downloading its ZIP from GitHub, and open
+a terminal in the `labview_mcp_linux` directory. Install
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and the Codex CLI.
+`uv` can download and manage a
 Python 3.12 runtime automatically, so a separate Python installation is not
 required. The first install downloads Python and package dependencies, including
 the pinned [`pylabview`](https://github.com/mefistotelis/pylabview) revision.
@@ -20,7 +22,11 @@ uv sync --python 3.12
 This installs the MCP server and its Python dependencies. It does not scan a
 LabVIEW project.
 
-## Test the MCP server
+If you prefer an installed Python 3.10 or newer instead of uv, create a virtual
+environment and install this package with `python -m pip install -e .`. Run the
+installed `labview-qa` command with the same arguments.
+
+## 2. Test the MCP server
 
 ```sh
 uv run labview-qa test-mcp
@@ -28,52 +34,81 @@ uv run labview-qa test-mcp
 
 This starts the server over stdio, completes an MCP handshake, and lists its
 tools. A `"status": "ok"` response confirms the MCP server works. This check
-does not require a LabVIEW project or an index. An index is only needed when
-you call tools that inspect project data.
+does not require a LabVIEW project or an index. It tests the server process and
+MCP protocol.
 
-If you prefer an installed Python 3.10 or newer instead of uv, create a virtual
-environment and install this package with `python -m pip install -e .`. Run the
-installed `labview-qa` command with the same arguments.
+## 3. Add the server to Codex
 
-## Index a LabVIEW project
-
-The MCP server reads a local index. Create one for the project you want to
-inspect before connecting an MCP client. If a current `.labview-index` already
-exists for your project on this machine, skip this step.
-
-Linux example:
+Print the absolute Python and index paths for this installation:
 
 ```sh
-uv run labview-qa --index-dir .labview-index prepare /path/to/LabVIEW/project
+uv run labview-qa --index-dir .labview-index mcp-config
 ```
 
-Windows PowerShell example:
+Use the printed `command` and `LABVIEW_QA_INDEX` values in `codex mcp add`.
+If `codex mcp list` already shows `labview-qa`, skip registration. Linux example:
+
+```sh
+codex mcp add labview-qa --env LABVIEW_QA_INDEX=/absolute/path/to/labview_mcp_linux/.labview-index -- /absolute/path/to/labview_mcp_linux/.venv/bin/python -m labview_qa.server
+```
+
+Windows PowerShell example, using the absolute `.venv\Scripts\python.exe` and
+index paths printed by `mcp-config`:
 
 ```powershell
-uv run labview-qa --index-dir .labview-index prepare 'C:\LabVIEW\MyProject'
+codex mcp add labview-qa --env 'LABVIEW_QA_INDEX=C:\path\to\labview_mcp_linux\.labview-index' -- 'C:\path\to\labview_mcp_linux\.venv\Scripts\python.exe' -m labview_qa.server
 ```
 
-Replace the example source path with your project directory. To index the
-example sources in the adjacent `labviewai` checkout on Linux, use
-`../labviewai/labview-sources`.
+The registration is saved in Codex's user configuration.
 
-`prepare` downloads a sparse checkout of the pinned
-[`Zuehlke/labview-mcp`](https://github.com/Zuehlke/labview-mcp) Python reader
-into `.reader`, extracts and indexes the source tree, and converts VIs to AIXML.
-It can take several minutes for a large project. The index and extracted files
-are stored under `.labview-index` and stay on this machine. Re-run `prepare`
-after changing source files. The index directory must be outside the source tree.
-For a quick trial, add `--limit 10` after the source path; this builds a partial
-index and replaces any previous index in that directory. Git is needed for the
-first `prepare`; an already downloaded reader can be used via `--reader-dir`.
+## 4. Test it from Codex
 
-## Connect an MCP client
+Run `codex mcp list` and confirm `labview-qa` is enabled. Start a **new** Codex
+session so it loads the new server. In the Codex terminal UI, `/mcp` shows the
+connected server. Then ask:
 
-Run `uv run labview-qa --index-dir .labview-index mcp-config` and copy its JSON
-object into your client's stdio MCP server
-configuration. The command is the absolute Python executable inside `.venv` and
-the `LABVIEW_QA_INDEX` environment variable is an absolute index directory.
-For clients that expect a `mcpServers` map, put the object under a name:
+> Call the labview-qa `server_status` tool and report its status.
+
+A returned `ok` confirms Codex actually called the MCP server. This test needs
+no LabVIEW project or index.
+
+## 5. Use it with a LabVIEW project
+
+Give Codex the path to the project directory or its `.lvproj` file. For example:
+
+> Open the LabVIEW project at `/path/to/LabVIEW/MyProject.lvproj` and find where the C37
+> data frame is decoded. Use the labview-qa MCP tools and cite source paths.
+
+On Windows, use a path such as `C:\LabVIEW\MyProject\MyProject.lvproj`. Codex calls
+`open_project` with that path. The server creates a cached index and
+converts VIs to AIXML in the background. Codex checks `project_status` until
+the project is ready, then uses the inspection tools. The first preparation can
+take several minutes; later requests reuse the cache. To inspect another
+project, give Codex its path. To pick up source changes, ask Codex to reopen
+the project with `refresh=true`.
+
+The cache stays under `.labview-index/projects/` and does not change LabVIEW
+source files. The first project requires network access to download the pinned
+[`Zuehlke/labview-mcp`](https://github.com/Zuehlke/labview-mcp) reader into
+`.reader`. Git is used when available; the server can download the reader as an
+archive without Git. `open_project` writes only to the local cache, so Codex may ask
+for approval when you first use it. The read-only tools are `server_status`,
+`project_status`, `project_overview`, `search_project`, `inspect_source`,
+`find_evidence`, `inspect_diagram`, and `read_diagram_lines`.
+
+If Codex says `open_project` requires approval but the approval policy is
+`never`, allow this one cache-writing tool in `~/.codex/config.toml` and start a
+new Codex session:
+
+```toml
+[mcp_servers.labview-qa.tools.open_project]
+approval_mode = "approve"
+```
+
+## Other MCP clients
+
+Use the JSON object printed by `mcp-config` as a stdio server entry. For clients
+that expect a `mcpServers` map, put it under a name:
 
 ```json
 {
@@ -87,19 +122,10 @@ For clients that expect a `mcpServers` map, put the object under a name:
 }
 ```
 
-On Windows, use the paths printed by `mcp-config` instead of the Linux example.
-Restart the MCP client after adding the server. Ask it to call `project_overview`
-first to confirm the index is available. The tools are `project_overview`,
-`search_project`, `inspect_source`, `find_evidence`, `inspect_diagram`, and
-`read_diagram_lines`. Example questions include “Where is the C37 data frame
-decoded?” and “Which VIs mention a PMU data set?”
+Use the paths printed by `mcp-config` in place of the Linux examples.
 
-The server reads only the saved index. It does not index automatically when an
-MCP client starts. Check retrieval outside an MCP client with:
-
-```sh
-uv run labview-qa --index-dir .labview-index search "PMU data set"
-```
+The server does not scan projects when it starts. It prepares a project only
+after `open_project` receives a source path.
 
 ## How it works
 
@@ -133,9 +159,10 @@ diagrams without rerunning conversion.
 - The AIXML reader can omit elements, use unknown primitive names, or fail to
   convert a VI. A structurally valid AIXML file can still miss primitives; check
   the reported gap and coverage fields before drawing behavior conclusions.
-- Indexing is a snapshot. Re-run `prepare` after source changes. The MCP server
-  cannot compile, run, or validate a VI in LabVIEW.
-- The pinned reader is an external Git checkout. `prepare` needs Git and network
-  access the first time; the Python packages also need downloading on first
+- Indexing is a snapshot. Ask Codex to reopen a changed project with
+  `refresh=true`. The MCP server cannot compile, run, or validate a VI in
+  LabVIEW.
+- The pinned reader comes from an external repository. The first `open_project`
+  needs network access; the Python packages also need downloading on first
   install. After moving this repository to another machine, reinstall the
   environment and build an index for the source path on that machine.

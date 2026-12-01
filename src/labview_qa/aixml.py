@@ -5,9 +5,13 @@ from __future__ import annotations
 import html
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -17,6 +21,30 @@ NOTE = re.compile(r"<!--\s*vi2aixml:\s*(.*?)\s*-->", re.DOTALL)
 XNODE_INLINE = re.compile(r'<\?lvmcp xnodeinline uid="[^"]+" frame="([^"]*)"\?>')
 
 
+def _download_reader_archive(reader_dir: Path) -> None:
+    """Install the pinned reader without requiring a system Git executable."""
+    url = f"https://github.com/Zuehlke/labview-mcp/archive/{READER_COMMIT}.zip"
+    with tempfile.TemporaryFile() as archive:
+        with urllib.request.urlopen(url, timeout=120) as response:
+            shutil.copyfileobj(response, archive)
+        archive.seek(0)
+        with zipfile.ZipFile(archive) as package:
+            for member in package.infolist():
+                parts = Path(member.filename).parts[1:]
+                if member.is_dir() or len(parts) < 3:
+                    continue
+                if tuple(parts[:2]) not in {("scripts", "aixml-pylabview"),
+                                            ("experiments", "pylabview")}:
+                    continue
+                if any(part in ("", ".", "..") for part in parts):
+                    raise ValueError(f"Invalid path in reader archive: {member.filename}")
+                target = reader_dir.joinpath(*parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with package.open(member) as source, target.open("wb") as destination:
+                    shutil.copyfileobj(source, destination)
+    (reader_dir / ".reader-revision").write_text(READER_COMMIT, encoding="ascii")
+
+
 def setup_reader(reader_dir: Path) -> dict:
     """Install the tested, sparse, read-only AIXML reader checkout."""
     reader_dir = reader_dir.resolve()
@@ -24,14 +52,27 @@ def setup_reader(reader_dir: Path) -> dict:
     revision = _reader_revision(reader_dir)
     if script.is_file() and revision == READER_COMMIT:
         return {"checkout": str(reader_dir), "revision": revision, "status": "ready"}
+    if not reader_dir.exists() and shutil.which("git") is None:
+        _download_reader_archive(reader_dir)
+        if not script.is_file():
+            raise RuntimeError(f"Reader archive is incomplete: {reader_dir}")
+        return {"checkout": str(reader_dir), "revision": READER_COMMIT, "status": "installed"}
+    commands = []
     if reader_dir.exists():
-        raise ValueError(f"Reader directory already exists but is not the tested checkout: {reader_dir}")
-    commands = [
-        ["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse", READER_REPO, str(reader_dir)],
+        if revision is None:
+            raise ValueError(f"Reader directory exists but is not a Git checkout: {reader_dir}")
+        status = subprocess.run(["git", "-C", str(reader_dir), "status", "--porcelain"],
+                                capture_output=True, text=True, check=True)
+        if status.stdout.strip():
+            raise ValueError(f"Reader checkout has local changes; cannot select tested revision: {reader_dir}")
+    else:
+        commands.append(["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse",
+                         READER_REPO, str(reader_dir)])
+    commands.extend([
         ["git", "-C", str(reader_dir), "sparse-checkout", "set", "scripts/aixml-pylabview", "experiments/pylabview"],
         ["git", "-C", str(reader_dir), "fetch", "--depth", "1", "origin", READER_COMMIT],
         ["git", "-C", str(reader_dir), "checkout", "--detach", READER_COMMIT],
-    ]
+    ])
     for command in commands:
         try:
             subprocess.run(command, check=True)
@@ -43,6 +84,11 @@ def setup_reader(reader_dir: Path) -> dict:
 
 
 def _reader_revision(reader_dir: Path) -> str | None:
+    marker = reader_dir / ".reader-revision"
+    if marker.is_file():
+        return marker.read_text(encoding="ascii").strip()
+    if not (reader_dir / ".git").exists():
+        return None
     try:
         result = subprocess.run(["git", "-C", str(reader_dir), "rev-parse", "HEAD"],
                                 capture_output=True, text=True, check=False)
